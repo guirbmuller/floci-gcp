@@ -1,0 +1,40 @@
+name: Check Connect cluster capacity in REST responses
+on:
+  push:
+    branches: [checks/connect-config-1169]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Apply the patch to 9aaff917c
+        run: |
+          git init -q source
+          git -C source fetch -q --depth=1 https://github.com/floci-io/floci-gcp.git 9aaff917c94efd4d23bd43cd7fa6bc9a5d24f9f1
+          git -C source checkout -q --detach FETCH_HEAD
+          git -C source apply ../change.patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Reproduce the numeric response on the base
+        working-directory: source
+        run: |
+          git restore -- src/main/java/io/floci/gcp/services/kafka/model/StoredConnectCluster.java
+          if ./mvnw -B -ntp test -Dtest=KafkaConnectRestIntegrationTest#connectClusterLifecycleFollowsTheManagedKafkaContract; then
+            echo "The old behavior unexpectedly passed"
+            exit 1
+          fi
+          grep -F "response.capacityConfig.vcpuCount" target/surefire-reports/*KafkaConnectRestIntegrationTest.txt
+      - name: Verify REST lifecycle and service logic
+        if: success() || failure()
+        working-directory: source
+        run: |
+          git apply --include='src/main/*' ../change.patch
+          grep -F '@JsonSerialize' src/main/java/io/floci/gcp/services/kafka/model/StoredConnectCluster.java
+          ./mvnw -B -ntp test -Dtest=KafkaConnectRestIntegrationTest,KafkaConnectServiceTest
